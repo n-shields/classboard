@@ -77,10 +77,11 @@ function formatSeconds(s) {
 
 // Split total seconds into { main: "M" or "MM" or "HH:MM", sec: "SS" }
 // No leading zero on minutes when there are no hours (e.g. 9:45 not 09:45)
-// When `round` is set (seconds hidden), round to the nearest minute instead
-// of truncating, so e.g. 89s reads as "2" rather than "1".
+// When `round` is set (seconds hidden), round UP to the next whole minute
+// (ceiling), so a countdown never reads "0" while time remains — e.g. 61s
+// reads as "2" and 30s reads as "1".
 function splitSecs(total, round = false) {
-  if (round) total = Math.round(total / 60) * 60;
+  if (round) total = Math.ceil(total / 60) * 60;
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
