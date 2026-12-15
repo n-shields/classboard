@@ -16,7 +16,7 @@ import { loadLayout, saveLayout, validateLayout, migrateLayout, DEFAULT_LAYOUT, 
 import { patchPeriodWithGemsSync } from "./data/gemsSync";
 import { loadPageSyncGroups, savePageSyncGroups, getPageSyncMates, setPageSyncGroup, removePageSyncLocation } from "./data/pageSync";
 import { PERIOD_DATA_KEY, loadPeriodData, DEFAULT_NAMES } from "./data/periodData";
-import { migrateToUnifiedPages, pagesForPane } from "./data/pages";
+import { migrateToUnifiedPages, pagesForPane, genPageId } from "./data/pages";
 import { saveBoardViewBounds, loadMainBoardSize, saveMainBoardSize, MAIN_BOARD_SIZE_KEY } from "./data/teacherView";
 import { DEFAULT_COMPACT_LAYOUT, loadCompactLayouts, saveCompactLayouts, sanitizeCompactTree, loadCompactSession, saveCompactSession } from "./data/compactLayout";
 import { msSinceInput } from "./data/lastInput";
@@ -749,41 +749,73 @@ export default function App() {
     handlePagesChange(tileId, pagesHere.filter(p => p.id !== activeId));
   };
 
-  // Sync one tab with `mateLabels` (other periods, same paneId). Newly-linked
-  // periods immediately inherit this tab's current content so there's
-  // nothing left to copy-paste; periods dropped from the list just keep
-  // their own now-independent copy rather than losing the tab.
-  const handleTabSyncChange = useCallback((paneId, pageId, mateLabels) => {
-    if (!periodKey) return;
-    const prevMates = getPageSyncMates(pageSyncGroups, periodKey, paneId, pageId).map(m => m.period);
-    const newlyAdded = mateLabels.filter(l => !prevMates.includes(l));
+  // Which pane another period gets a synced tab in: the same one if that
+  // period's layout has it (always so for the fixed Board/Notes panes,
+  // unless hidden there), else its Board pane, else its Notes pane — a tab
+  // from a pane split off here would otherwise land in a pane that period
+  // doesn't show, and never be seen.
+  const syncTargetPane = (label, paneId) => {
+    const leaves = collectLeaves(periodLayoutTreesRef.current[label] ?? DEFAULT_LAYOUT);
+    if (leaves.has(paneId)) return paneId;
+    if (leaves.has("text")) return "text";
+    if (leaves.has("notes")) return "notes";
+    return paneId;
+  };
 
-    const nextGroups = setPageSyncGroup(pageSyncGroups, periodKey, paneId, pageId, mateLabels);
+  // Sync one tab with `mateLabels` (other periods). Newly-linked periods get
+  // it as a new tab, with this tab's current content, so there's nothing
+  // left to copy-paste; periods dropped from the list just keep their own
+  // now-independent copy rather than losing the tab. Returns the tab's id,
+  // which changes when it's first synced (see below).
+  const handleTabSyncChange = (paneId, pageId, mateLabels) => {
+    if (!periodKey) return pageId;
+    const prevMates = getPageSyncMates(pageSyncGroups, periodKey, paneId, pageId);
+    const newlyAdded = mateLabels.filter(l => !prevMates.some(m => m.period === l));
+    const sourcePage = currentPages.find(p => p.id === pageId);
+    if (!sourcePage) return pageId;
+
+    // A tab synced for the first time gets an id of its own if another
+    // period could already have a page by its id — always so for a pane's
+    // starting blank page, whose id every period shares — so it's added
+    // there as a new tab rather than overwriting that period's page.
+    const needsNewId = prevMates.length === 0 && newlyAdded.length > 0 && (
+      pageId.startsWith("fallback-") ||
+      newlyAdded.some(l => (periodData[l]?.pages || []).some(p => p.id === pageId))
+    );
+    const id = needsNewId ? genPageId() : pageId;
+    const page = { ...sourcePage, id };
+
+    const mates = mateLabels.map(l => prevMates.find(m => m.period === l) ?? { period: l, paneId: syncTargetPane(l, paneId) });
+    const nextGroups = setPageSyncGroup(pageSyncGroups, { period: periodKey, paneId, pageId: id }, mates);
     setPageSyncGroups(nextGroups);
     savePageSyncGroups(nextGroups);
 
-    if (newlyAdded.length > 0) {
+    if (newlyAdded.length > 0 || id !== pageId) {
+      const sourcePaneIds = currentPanes[paneId] || [];
       setPeriodData(d => {
-        const sourcePage = (d[periodKey]?.pages || []).find(p => p.id === pageId);
-        if (!sourcePage) return d;
         const next = { ...d };
-        for (const label of newlyAdded) {
+        const addTo = (label, targetPane, ids) => {
           const period = next[label] || {};
           const pool = Array.isArray(period.pages) ? period.pages : [];
           const poolById = new Map(pool.map(p => [p.id, p]));
-          poolById.set(pageId, sourcePage);
-          const panes = { ...(period.panes || {}) };
-          if (!(panes[paneId] || []).includes(pageId)) {
-            panes[paneId] = [...(panes[paneId] || []), pageId];
-          }
+          poolById.set(id, page);
+          const panes = { ...(period.panes || {}), [targetPane]: ids(period.panes?.[targetPane] || []) };
           const referenced = new Set(Object.values(panes).flat());
           next[label] = { ...period, pages: [...poolById.values()].filter(p => referenced.has(p.id)), panes };
+        };
+        // Here: the tab under its new id, in the same spot (the pane's
+        // starting page included, which isn't stored until now).
+        if (id !== pageId) addTo(periodKey, paneId, () => sourcePaneIds.map(x => (x === pageId ? id : x)));
+        for (const label of newlyAdded) {
+          const target = mates.find(m => m.period === label).paneId;
+          addTo(label, target, ids => (ids.includes(id) ? ids : [...ids, id]));
         }
         localStorage.setItem(PERIOD_DATA_KEY, JSON.stringify(next));
         return next;
       });
     }
-  }, [periodKey, pageSyncGroups]);
+    return id;
+  };
 
   const pageSyncMates = useCallback(
     (paneId, pageId) => (periodKey ? getPageSyncMates(pageSyncGroups, periodKey, paneId, pageId).map(m => m.period) : []),

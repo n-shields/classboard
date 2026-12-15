@@ -10,9 +10,18 @@ export function loadPageSyncGroups() {
     const s = localStorage.getItem(PAGE_SYNC_GROUPS_KEY);
     if (s) {
       const parsed = JSON.parse(s);
-      if (Array.isArray(parsed) && parsed.every(g => Array.isArray(g))) return parsed;
+      if (Array.isArray(parsed) && parsed.every(g => Array.isArray(g))) {
+        // Every period's starting blank page used to share one id
+        // ("fallback-text"/"fallback-notes"), so syncing it linked to — and
+        // overwrote — the other periods' own first pages instead of adding a
+        // tab. Such groups can't be told apart from that, so they're dropped
+        // (each period keeps its page as is).
+        return parsed.filter(g => !g.some(m => String(m?.pageId).startsWith("fallback-")));
+      }
     }
-  } catch (_) {}
+  } catch {
+    // Unreadable — no sync groups.
+  }
   return [];
 }
 
@@ -30,18 +39,21 @@ export function getPageSyncMates(groups, period, paneId, pageId) {
 }
 
 /**
- * Returns a new groups array where this tab is synced with exactly
- * `mateLabels` (other period labels, sharing this same paneId). Anyone
- * previously grouped with this tab or any of the new mates is pulled out of
- * their old group first, then the new group is added (if it has 2+ members).
+ * Returns a new groups array where the tab `here` ({ period, paneId, pageId })
+ * is synced with exactly `mates` ([{ period, paneId }] — each period's copy
+ * can sit in a different pane). This tab's old group, and any of the mates'
+ * copies of it, are pulled out first — only this tab: other tabs in the same
+ * panes keep their own syncing — then the new group is added (if it has 2+
+ * members).
  */
-export function setPageSyncGroup(groups, period, paneId, pageId, mateLabels) {
-  const here = { period, paneId, pageId };
-  const involved = new Set([`${period}|${paneId}`, ...mateLabels.map(l => `${l}|${paneId}`)]);
+export function setPageSyncGroup(groups, here, mates) {
+  const { period, pageId } = here;
+  const others = mates.filter(m => m.period !== period);
+  const periods = new Set([period, ...others.map(m => m.period)]);
   const cleaned = groups
-    .map(g => g.filter(m => !involved.has(`${m.period}|${m.paneId}`)))
+    .map(g => g.filter(m => !(m.pageId === pageId && periods.has(m.period))))
     .filter(g => g.length > 1);
-  const newGroup = [here, ...mateLabels.filter(l => l !== period).map(l => ({ period: l, paneId, pageId }))];
+  const newGroup = [here, ...others.map(m => ({ period: m.period, paneId: m.paneId, pageId }))];
   return newGroup.length > 1 ? [...cleaned, newGroup] : cleaned;
 }
 

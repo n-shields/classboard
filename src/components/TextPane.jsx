@@ -566,7 +566,12 @@ export default function TextPane({
           currentLabel={periodLabel}
           allLabels={allPeriodLabels}
           initialSelected={activeSyncMates}
-          onSave={labels => { onTabSyncChange(activePageId, labels); setSyncModalOpen(false); }}
+          onSave={labels => {
+            // The tab can get a new id when first synced; keep it showing.
+            const newId = onTabSyncChange(activePageId, labels);
+            if (newId && newId !== activePageId) setActivePageId(newId);
+            setSyncModalOpen(false);
+          }}
           onClose={() => setSyncModalOpen(false)}
         />
       )}
