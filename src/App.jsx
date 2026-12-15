@@ -1184,6 +1184,7 @@ export default function App() {
         onModeChange={setClockMode}
         onSettingsChange={s => setClockFontSize(s.fontSize)}
         onTimerTriggered={handleTimerTriggered}
+        persistStopwatch
       >
         <TileLayout
           layout={layout}

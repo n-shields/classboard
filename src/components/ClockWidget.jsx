@@ -50,6 +50,28 @@ function saveClockSettings(settings) {
   try { localStorage.setItem(CLOCK_SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
 }
 
+// The stopwatch's time, kept under a classboard_ key so Export/Import (and
+// auto-save) carry it, and a reload picks it back up. A running stopwatch is
+// saved by its start time, so it keeps counting across a reload.
+const STOPWATCH_KEY = "classboard_stopwatch";
+
+function loadStopwatch() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STOPWATCH_KEY) || "null");
+    if (s && Number.isFinite(s.banked)) {
+      const running = !!s.running && Number.isFinite(s.startedAt);
+      return { banked: Math.max(0, s.banked), running, startedAt: running ? s.startedAt : 0 };
+    }
+  } catch {
+    // Unreadable — start from zero.
+  }
+  return { banked: 0, running: false, startedAt: 0 };
+}
+
+function saveStopwatch(state) {
+  try { localStorage.setItem(STOPWATCH_KEY, JSON.stringify(state)); } catch { /* storage full/blocked */ }
+}
+
 function playBeep() {
   try {
     const ctx = new AudioContext();
@@ -111,7 +133,10 @@ const ClockCtx = createContext(null);
 //
 // `mode` is whichever mode was used last: what a combined pane shows, and
 // what the camera overlay mirrors (via onDisplayChange).
-export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onModeChange, onSettingsChange, onTimerTriggered, children }) {
+//
+// `persistStopwatch` saves the stopwatch's time (see STOPWATCH_KEY): only
+// the main board sets it, so Teacher View's own stopwatch can't overwrite it.
+export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onModeChange, onSettingsChange, onTimerTriggered, persistStopwatch = false, children }) {
   // Lets the board show a hidden Timer pane when a shortcut sets one going.
   const onTimerTriggeredRef = useRef(onTimerTriggered);
   onTimerTriggeredRef.current = onTimerTriggered;
@@ -158,10 +183,14 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
 
   // Stopwatch: timed from timestamps rather than counted ticks, so it stays
   // exact however the interval below drifts.
-  const [swRunning, setSwRunning] = useState(false);
-  const [swStartedAt, setSwStartedAt] = useState(0);
-  const [swBanked, setSwBanked] = useState(0); // ms from earlier runs
+  const initStopwatch = useMemo(() => (persistStopwatch ? loadStopwatch() : null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [swRunning, setSwRunning] = useState(initStopwatch?.running ?? false);
+  const [swStartedAt, setSwStartedAt] = useState(initStopwatch?.startedAt ?? 0);
+  const [swBanked, setSwBanked] = useState(initStopwatch?.banked ?? 0); // ms from earlier runs
   const [swNow, setSwNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (persistStopwatch) saveStopwatch({ banked: swBanked, running: swRunning, startedAt: swStartedAt });
+  }, [persistStopwatch, swBanked, swRunning, swStartedAt]);
   const [swShowHundredths, setSwShowHundredths] = useState(initSettings.swShowHundredths ?? true);
   // Hundredths need a much faster refresh than whole seconds do — only
   // while they're actually on screen.
@@ -178,6 +207,9 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
     if (swRunning) { setSwBanked(b => b + (t - swStartedAt)); setSwRunning(false); }
     else { setSwStartedAt(t); setSwNow(t); setSwRunning(true); }
   };
+  // For the W shortcut, whose handler doesn't re-subscribe on every change.
+  const toggleStopwatchRef = useRef(toggleStopwatch);
+  toggleStopwatchRef.current = toggleStopwatch;
   const resetStopwatch = () => {
     const t = Date.now();
     setSwBanked(0);
@@ -305,6 +337,7 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   //   .      pause/resume the timer and any Noise Challenge (see data/pauseKey)
   //   r      reset the timer back to its last-entered duration
   //   p/t    jump to Period / Timer mode (in a combined pane)
+  //   w      start/pause the stopwatch (and show it in a combined pane)
   useEffect(() => {
     const handler = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -345,6 +378,11 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
         case "p": setMode("Period"); break;
         case "t": setMode("Timer"); break;
         case "r": setMode("Timer"); resetTimer(); break;
+        case "w":
+          if (e.repeat) break;
+          e.preventDefault();
+          toggleStopwatchRef.current();
+          break;
         default: break;
       }
     };
