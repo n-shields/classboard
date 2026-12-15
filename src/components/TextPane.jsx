@@ -360,6 +360,28 @@ export default function TextPane({
   };
   const clearBgColor = () => setBgColor(undefined);
 
+  // Pasted text drops any background color it brings along (a web page's or
+  // document's own background, a highlight) — only what's being pasted, so
+  // highlights made here stay. Also drops the <style>/<meta> blocks some
+  // apps (Word) wrap their copied text in. Plain-text pastes, with no
+  // colors to carry, are left to the browser.
+  const handlePaste = (e) => {
+    const html = e.clipboardData?.getData("text/html");
+    if (!html) return;
+    e.preventDefault();
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const frag = tpl.content;
+    frag.querySelectorAll("style, meta, link, script, title").forEach(el => el.remove());
+    frag.querySelectorAll("[bgcolor]").forEach(el => el.removeAttribute("bgcolor"));
+    frag.querySelectorAll("[style]").forEach(el => {
+      el.style.removeProperty("background-color");
+      el.style.removeProperty("background");
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+    });
+    document.execCommand("insertHTML", false, tpl.innerHTML);
+  };
+
   const addPage = () => {
     const page = makePage("", defaultFontSize);
     onPagesChange([...pages, page]);
@@ -533,6 +555,7 @@ export default function TextPane({
                 contentEditable
                 suppressContentEditableWarning
                 onInput={saveContent}
+                onPaste={handlePaste}
                 // A drag ending here (missing the tile's drop overlay, which
                 // covers the whole slot but not always this exact target)
                 // would otherwise fall through to the browser's default
