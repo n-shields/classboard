@@ -10,7 +10,7 @@ const RESERVED_KEYS = new Set([
   "a", "arrowleft", "arrowright", "arrowup", "arrowdown",
   "+", "=", "-", "_", " ", ".", "enter", "escape",
   "1", "2", "3", "4", "5", "6", "7", "8", "9",
-  "p", "t", "r", "w",
+  "p", "t", "r", "pageup",
 ]);
 
 function keyLabel(key) {

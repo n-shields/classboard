@@ -207,7 +207,7 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
     if (swRunning) { setSwBanked(b => b + (t - swStartedAt)); setSwRunning(false); }
     else { setSwStartedAt(t); setSwNow(t); setSwRunning(true); }
   };
-  // For the W shortcut, whose handler doesn't re-subscribe on every change.
+  // For the PageUp shortcut, whose handler doesn't re-subscribe on every change.
   const toggleStopwatchRef = useRef(toggleStopwatch);
   toggleStopwatchRef.current = toggleStopwatch;
   const resetStopwatch = () => {
@@ -337,7 +337,8 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   //   .      pause/resume the timer and any Noise Challenge (see data/pauseKey)
   //   r      reset the timer back to its last-entered duration
   //   p/t    jump to Period / Timer mode (in a combined pane)
-  //   w      start/pause the stopwatch (and show it in a combined pane)
+  //   pageup start/pause the stopwatch (and show it in a combined pane) —
+  //          also what a presentation clicker's "back" button sends
   useEffect(() => {
     const handler = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -378,7 +379,7 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
         case "p": setMode("Period"); break;
         case "t": setMode("Timer"); break;
         case "r": setMode("Timer"); resetTimer(); break;
-        case "w":
+        case "pageup":
           if (e.repeat) break;
           e.preventDefault();
           toggleStopwatchRef.current();
