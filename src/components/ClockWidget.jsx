@@ -73,6 +73,28 @@ function saveStopwatch(state) {
   try { localStorage.setItem(STOPWATCH_KEY, JSON.stringify(state)); } catch { /* storage full/blocked */ }
 }
 
+// The stopwatch's once-a-second tick: short and quiet, on one shared
+// AudioContext (browsers cap how many a page may open, and this plays a lot).
+let tickCtx = null;
+function playTick() {
+  try {
+    tickCtx ??= new AudioContext();
+    if (tickCtx.state === "suspended") tickCtx.resume();
+    const t = tickCtx.currentTime;
+    const osc  = tickCtx.createOscillator();
+    const gain = tickCtx.createGain();
+    osc.connect(gain);
+    gain.connect(tickCtx.destination);
+    osc.frequency.value = 1000;
+    gain.gain.setValueAtTime(0.3, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc.start(t);
+    osc.stop(t + 0.08);
+  } catch {
+    // No audio available — stay silent.
+  }
+}
+
 function playBeep() {
   try {
     const ctx = new AudioContext();
@@ -201,7 +223,9 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   const [swShowHundredths, setSwShowHundredths] = useState(initSettings.swShowHundredths ?? true);
   // Hundredths need a much faster refresh than whole seconds do — only
   // while they're actually on screen.
-  const swFast = swShowHundredths && showSecsByMode.Stopwatch;
+  const [swBeep, setSwBeep] = useState(initSettings.swBeep ?? false);
+  // The fast refresh also keeps the once-a-second beep close to on time.
+  const swFast = (swShowHundredths && showSecsByMode.Stopwatch) || swBeep;
   useEffect(() => {
     if (!swRunning) return;
     const id = setInterval(() => setSwNow(Date.now()), swFast ? 30 : 200);
@@ -256,10 +280,10 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   // Persist settings and notify parent whenever they change. `fontSize`
   // (an S/M/L/XL bucket of the shown mode's scale) is for the camera overlay.
   useEffect(() => {
-    const settings = { fontScaleByMode: initSettings.fontScaleByMode, use24h, timerSound, showSecsByMode, showSmallClock, swShowHundredths };
+    const settings = { fontScaleByMode: initSettings.fontScaleByMode, use24h, timerSound, showSecsByMode, showSmallClock, swShowHundredths, swBeep };
     saveClockSettings(settings);
     onSettingsChange?.({ ...settings, fontScaleByMode, fontSize: fontSizeKeyForScale(fontScaleByMode[mode] ?? 1) });
-  }, [fontScaleByMode, use24h, timerSound, showSecsByMode, showSmallClock, swShowHundredths, mode]); // eslint-disable-line
+  }, [fontScaleByMode, use24h, timerSound, showSecsByMode, showSmallClock, swShowHundredths, swBeep, mode]); // eslint-disable-line
 
   // Clock tick
   useEffect(() => {
@@ -291,6 +315,17 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   useEffect(() => {
     if (timerDone && timerSound) playBeep();
   }, [timerDone]); // eslint-disable-line
+
+  // Stopwatch beep: once each time the running stopwatch passes a whole
+  // second, either direction. Starting, pausing or resuming mid-second
+  // doesn't beep by itself.
+  const swSecond = Math.floor(swElapsed / 1000);
+  const lastSwSecondRef = useRef(swSecond);
+  useEffect(() => {
+    if (swSecond === lastSwSecondRef.current) return;
+    lastSwSecondRef.current = swSecond;
+    if (swBeep && swRunning) playTick();
+  }, [swSecond, swBeep, swRunning]);
 
   const setPreset = useCallback((minutes) => {
     const secs = minutes * 60;
@@ -503,7 +538,7 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
     timerSecs, timerInput, setTimerInput, timerRunning, timerDone,
     toggleTimer, resetTimer, handleTimerInputBlur, handleTimerInputEnter,
     swElapsed, swRunning, swDir, toggleStopwatch, resetStopwatch, swShowHundredths, setSwShowHundredths,
-    swKeys, setSwKeys,
+    swKeys, setSwKeys, swBeep, setSwBeep,
   };
   return <ClockCtx.Provider value={value}>{children}</ClockCtx.Provider>;
 }
@@ -597,6 +632,13 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
                     </button>
                   </div>
                 ))}
+                <div className="clock-settings-row">
+                  <span className="clock-settings-label" title="Beep every second while it runs">Beep</span>
+                  <div className="clock-settings-group">
+                    <button className={`btn btn-sm ${c.swBeep ? "btn-primary" : "btn-ghost"}`}  onClick={() => c.setSwBeep(true)}>On</button>
+                    <button className={`btn btn-sm ${!c.swBeep ? "btn-primary" : "btn-ghost"}`} onClick={() => c.setSwBeep(false)}>Off</button>
+                  </div>
+                </div>
                 {(c.swKeys.forward !== DEFAULT_STOPWATCH_KEYS.forward || c.swKeys.backward !== DEFAULT_STOPWATCH_KEYS.backward) && (
                   <div className="clock-settings-row">
                     <span className="clock-settings-label" />
