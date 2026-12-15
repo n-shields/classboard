@@ -137,6 +137,12 @@
   flex-shrink: 0;
 }
 
+/* Stopwatch shortcut key — click, then press the key */
+.clock-key-btn {
+  min-width: 92px;
+  justify-content: center;
+}
+
 .clock-settings-group {
   display: flex;
   gap: 4px;

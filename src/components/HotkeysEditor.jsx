@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { SOUND_PRESETS, SOUND_CLIPS, soundById } from "../data/soundHotkeys";
 import { loadCustomSounds, addCustomSound, removeCustomSound, playDataUrl, MAX_CUSTOM_SOUND_BYTES } from "../data/customSounds";
+import { loadStopwatchKeys } from "../data/stopwatchKeys";
 import "./HotkeysEditor.css";
 
 // Keys already meaningful elsewhere in the app — not enforced (a teacher
@@ -10,8 +11,13 @@ const RESERVED_KEYS = new Set([
   "a", "arrowleft", "arrowright", "arrowup", "arrowdown",
   "+", "=", "-", "_", " ", ".", "enter", "escape",
   "1", "2", "3", "4", "5", "6", "7", "8", "9",
-  "p", "t", "r", "pageup",
+  "p", "t", "r",
 ]);
+// Plus whichever keys the stopwatch is set to (see its settings).
+const isReservedKey = (key) => {
+  const k = key.toLowerCase();
+  return RESERVED_KEYS.has(k) || Object.values(loadStopwatchKeys()).some(s => s.toLowerCase() === k);
+};
 
 function keyLabel(key) {
   if (!key) return "—";
@@ -107,7 +113,7 @@ export default function HotkeysEditor({ hotkeys, onChange, onClose }) {
         <div className="hotkeys-list">
           {draft.map((row, i) => {
             const dupKey = row.key && draft.some((r, j) => j !== i && r.key === row.key);
-            const reserved = row.key && RESERVED_KEYS.has(row.key.toLowerCase());
+            const reserved = row.key && isReservedKey(row.key);
             return (
               <div key={i} className="hotkeys-row">
                 <button

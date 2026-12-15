@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useContext, createContext } from "react";
 import { secondsUntilEnd, secondsUntilStart } from "../data/schedules";
 import { registerPausable } from "../data/pauseKey";
+import { loadStopwatchKeys, saveStopwatchKeys, DEFAULT_STOPWATCH_KEYS, keyOf, keyLabel } from "../data/stopwatchKeys";
 import FontSizeAdjuster from "./FontSizeAdjuster";
 import { usePeriodFontScale } from "../data/fontScale";
 import "./ClockWidget.css";
@@ -60,12 +61,12 @@ function loadStopwatch() {
     const s = JSON.parse(localStorage.getItem(STOPWATCH_KEY) || "null");
     if (s && Number.isFinite(s.banked)) {
       const running = !!s.running && Number.isFinite(s.startedAt);
-      return { banked: Math.max(0, s.banked), running, startedAt: running ? s.startedAt : 0 };
+      return { banked: Math.max(0, s.banked), running, startedAt: running ? s.startedAt : 0, dir: s.dir === -1 ? -1 : 1 };
     }
   } catch {
     // Unreadable — start from zero.
   }
-  return { banked: 0, running: false, startedAt: 0 };
+  return { banked: 0, running: false, startedAt: 0, dir: 1 };
 }
 
 function saveStopwatch(state) {
@@ -187,10 +188,16 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   const [swRunning, setSwRunning] = useState(initStopwatch?.running ?? false);
   const [swStartedAt, setSwStartedAt] = useState(initStopwatch?.startedAt ?? 0);
   const [swBanked, setSwBanked] = useState(initStopwatch?.banked ?? 0); // ms from earlier runs
+  // 1 counts up, -1 counts back down toward zero (where it stops).
+  const [swDir, setSwDir] = useState(initStopwatch?.dir ?? 1);
   const [swNow, setSwNow] = useState(() => Date.now());
   useEffect(() => {
-    if (persistStopwatch) saveStopwatch({ banked: swBanked, running: swRunning, startedAt: swStartedAt });
-  }, [persistStopwatch, swBanked, swRunning, swStartedAt]);
+    if (persistStopwatch) saveStopwatch({ banked: swBanked, running: swRunning, startedAt: swStartedAt, dir: swDir });
+  }, [persistStopwatch, swBanked, swRunning, swStartedAt, swDir]);
+  const [swKeys, setSwKeys] = useState(loadStopwatchKeys);
+  useEffect(() => { saveStopwatchKeys(swKeys); }, [swKeys]);
+  const swKeysRef = useRef(swKeys);
+  swKeysRef.current = swKeys;
   const [swShowHundredths, setSwShowHundredths] = useState(initSettings.swShowHundredths ?? true);
   // Hundredths need a much faster refresh than whole seconds do — only
   // while they're actually on screen.
@@ -200,21 +207,50 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
     const id = setInterval(() => setSwNow(Date.now()), swFast ? 30 : 200);
     return () => clearInterval(id);
   }, [swRunning, swFast]);
-  const swElapsed = swBanked + (swRunning ? Math.max(0, swNow - swStartedAt) : 0);
-  const toggleStopwatch = () => {
+  const elapsedAt = (t) => Math.max(0, swBanked + (swRunning ? swDir * (t - swStartedAt) : 0));
+  const swElapsed = elapsedAt(swNow);
+  // Run in `dir` from wherever it stands now.
+  const runStopwatch = (dir) => {
     const t = Date.now();
-    setMode("Stopwatch");
-    if (swRunning) { setSwBanked(b => b + (t - swStartedAt)); setSwRunning(false); }
-    else { setSwStartedAt(t); setSwNow(t); setSwRunning(true); }
+    setSwBanked(elapsedAt(t));
+    setSwDir(dir);
+    setSwStartedAt(t);
+    setSwNow(t);
+    setSwRunning(true);
   };
-  // For the PageUp shortcut, whose handler doesn't re-subscribe on every change.
-  const toggleStopwatchRef = useRef(toggleStopwatch);
-  toggleStopwatchRef.current = toggleStopwatch;
+  const pauseStopwatch = () => {
+    const t = Date.now();
+    setSwBanked(elapsedAt(t));
+    setSwNow(t);
+    setSwRunning(false);
+  };
+  // Running backward, it stops on reaching zero.
+  useEffect(() => {
+    if (swRunning && swDir === -1 && swElapsed <= 0) { setSwBanked(0); setSwRunning(false); }
+  }, [swRunning, swDir, swElapsed]);
+  // The Start/Stop button: resumes in whichever direction it last ran
+  // (forward, when there's nothing left to count back from).
+  const toggleStopwatch = () => {
+    setMode("Stopwatch");
+    if (swRunning) pauseStopwatch();
+    else runStopwatch(swDir === -1 && swElapsed > 0 ? -1 : 1);
+  };
+  // The forward/backward keys: run that way, or pause if already running
+  // that way. Backward does nothing at zero.
+  const stopwatchKey = (dir) => {
+    setMode("Stopwatch");
+    if (swRunning && swDir === dir) pauseStopwatch();
+    else if (dir === 1 || elapsedAt(Date.now()) > 0) runStopwatch(dir);
+  };
+  // For the shortcut handler, which doesn't re-subscribe on every change.
+  const stopwatchKeyRef = useRef(stopwatchKey);
+  stopwatchKeyRef.current = stopwatchKey;
   const resetStopwatch = () => {
     const t = Date.now();
     setSwBanked(0);
     setSwStartedAt(t);
     setSwNow(t);
+    if (swDir === -1) setSwRunning(false);
   };
 
   // Persist settings and notify parent whenever they change. `fontSize`
@@ -337,14 +373,24 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
   //   .      pause/resume the timer and any Noise Challenge (see data/pauseKey)
   //   r      reset the timer back to its last-entered duration
   //   p/t    jump to Period / Timer mode (in a combined pane)
-  //   pageup start/pause the stopwatch (and show it in a combined pane) —
-  //          also what a presentation clicker's "back" button sends
+  //   pageup run the stopwatch forward / pageup again pauses it
+  //   pagedn run the stopwatch backward / pagedown again pauses it
+  //          (both keys can be changed in the stopwatch's settings)
   useEffect(() => {
     const handler = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target;
       if (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       if (document.querySelector(".modal-overlay")) return;
+
+      // Stopwatch keys first, so a key chosen for it wins over the rest.
+      const k = keyOf(e);
+      const swDirForKey = k === swKeysRef.current.forward ? 1 : k === swKeysRef.current.backward ? -1 : 0;
+      if (swDirForKey) {
+        e.preventDefault();
+        if (!e.repeat) stopwatchKeyRef.current(swDirForKey);
+        return;
+      }
 
       // Enter on a button is that button's own click.
       if (e.key === "Enter") {
@@ -379,11 +425,6 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
         case "p": setMode("Period"); break;
         case "t": setMode("Timer"); break;
         case "r": setMode("Timer"); resetTimer(); break;
-        case "pageup":
-          if (e.repeat) break;
-          e.preventDefault();
-          toggleStopwatchRef.current();
-          break;
         default: break;
       }
     };
@@ -461,7 +502,8 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
     showSecsByMode, toggleSecs,
     timerSecs, timerInput, setTimerInput, timerRunning, timerDone,
     toggleTimer, resetTimer, handleTimerInputBlur, handleTimerInputEnter,
-    swElapsed, swRunning, toggleStopwatch, resetStopwatch, swShowHundredths, setSwShowHundredths,
+    swElapsed, swRunning, swDir, toggleStopwatch, resetStopwatch, swShowHundredths, setSwShowHundredths,
+    swKeys, setSwKeys,
   };
   return <ClockCtx.Provider value={value}>{children}</ClockCtx.Provider>;
 }
@@ -493,6 +535,35 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
     return () => document.removeEventListener("mousedown", handler);
   }, [settingsOpen]);
 
+  // Period mode has nothing left to set here, so it shows no gear.
+  const hasSettings = mode !== "Period";
+
+  // Choosing a stopwatch key: the next keydown anywhere becomes it, caught
+  // ahead of every other shortcut so it doesn't also fire. Picking the key
+  // the other direction already uses swaps the two.
+  const [recordingRaw, setRecordingKey] = useState(null); // "forward" | "backward" | null
+  const recordingKey = settingsOpen && mode === "Stopwatch" ? recordingRaw : null;
+  const { swKeys, setSwKeys } = c;
+  useEffect(() => {
+    if (!recordingKey) return;
+    const handler = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") { setRecordingKey(null); return; }
+      if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return; // wait for a real key
+      const key = keyOf(e);
+      const other = recordingKey === "forward" ? "backward" : "forward";
+      setSwKeys({
+        ...swKeys,
+        [recordingKey]: key,
+        ...(swKeys[other] === key ? { [other]: swKeys[recordingKey] } : {}),
+      });
+      setRecordingKey(null);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [recordingKey, swKeys, setSwKeys]);
+
   const { currentPeriod, nextPeriod, periodRemaining, nextStarting, showSecsByMode, toggleSecs } = c;
   const fontSizeStyle = `calc(${BASE_FONT_SIZE} * ${c.fontScaleByMode[mode] ?? 1})`;
 
@@ -507,14 +578,35 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
           {combined && <button className="clock-nav-btn" onClick={() => cycleMode(1)} onMouseDown={e => e.preventDefault()} tabIndex={-1} title="Next mode">›</button>}
         </div>
 
-        {/* Settings panel — for whichever mode is showing: its own size,
-            plus the sound option for Timer */}
-        {settingsOpen && (
+        {/* Settings panel — for whichever mode is showing: the sound option
+            for Timer, the shortcut keys for Stopwatch. (Size is the A−/A+
+            buttons at bottom left.) */}
+        {settingsOpen && hasSettings && (
           <div className="clock-settings-panel" ref={settingsPanelRef}>
-            <div className="clock-settings-row">
-              <span className="clock-settings-label">Font size</span>
-              <FontSizeAdjuster scale={c.fontScaleByMode[mode] ?? 1} onChange={s => c.setFontScale(mode, s)} max={CLOCK_FONT_SCALE_MAX} />
-            </div>
+            {mode === "Stopwatch" && (
+              <>
+                {[["forward", "Forward"], ["backward", "Backward"]].map(([which, label]) => (
+                  <div className="clock-settings-row" key={which}>
+                    <span className="clock-settings-label">{label}</span>
+                    <button
+                      className={`btn btn-sm clock-key-btn ${recordingKey === which ? "btn-primary" : "btn-ghost"}`}
+                      onClick={() => setRecordingKey(k => (k === which ? null : which))}
+                      title={`Click, then press the key that runs the stopwatch ${which} (Esc cancels)`}
+                    >
+                      {recordingKey === which ? "Press a key…" : keyLabel(c.swKeys[which])}
+                    </button>
+                  </div>
+                ))}
+                {(c.swKeys.forward !== DEFAULT_STOPWATCH_KEYS.forward || c.swKeys.backward !== DEFAULT_STOPWATCH_KEYS.backward) && (
+                  <div className="clock-settings-row">
+                    <span className="clock-settings-label" />
+                    <button className="btn btn-ghost btn-sm" onClick={() => { setRecordingKey(null); c.setSwKeys({ ...DEFAULT_STOPWATCH_KEYS }); }}>
+                      Reset to PageUp / PageDown
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
             {mode === "Timer" && (
               <div className="clock-settings-row">
                 <span className="clock-settings-label">Timer sound</span>
@@ -622,14 +714,14 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
         })()}
 
         {/* Settings gear — bottom right, appear on hover */}
-        <button
+        {hasSettings && <button
           ref={gearBtnRef}
           className={`clock-gear-btn ${settingsOpen ? "clock-gear-btn--active" : ""}`}
           onClick={() => setSettingsOpen(o => !o)}
           onMouseDown={e => e.preventDefault()}
           tabIndex={-1}
-          title="Clock settings"
-        >⚙</button>
+          title={mode === "Stopwatch" ? "Stopwatch settings" : "Clock settings"}
+        >⚙</button>}
 
         {/* A− / A+ for the mode in front — bottom left, appears on hover */}
         <FontSizeAdjuster
