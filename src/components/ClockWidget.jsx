@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useContext, createContext } from "react";
+import { createPortal } from "react-dom";
 import { secondsUntilEnd, secondsUntilStart } from "../data/schedules";
 import { registerPausable } from "../data/pauseKey";
 import { loadStopwatchKeys, saveStopwatchKeys, DEFAULT_STOPWATCH_KEYS, keyOf, keyLabel } from "../data/stopwatchKeys";
@@ -549,26 +550,11 @@ export function ClockProvider({ currentPeriod, nextPeriod, onDisplayChange, onMo
 export default function ClockWidget({ collapsed, modes = MODES }) {
   const c = useContext(ClockCtx);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const settingsPanelRef = useRef(null);
-  const gearBtnRef       = useRef(null);
+  const overlayMouseDown = useRef(false);
 
   const combined = modes.length > 1;
   const mode = modes.includes(c.mode) ? c.mode : modes[0];
   const cycleMode = (dir) => c.setMode(modes[(modes.indexOf(mode) + dir + modes.length) % modes.length]);
-
-  // Close settings on click outside
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const handler = (e) => {
-      if (
-        settingsPanelRef.current?.contains(e.target) ||
-        gearBtnRef.current?.contains(e.target)
-      ) return;
-      setSettingsOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [settingsOpen]);
 
   // Period mode has nothing left to set here, so it shows no gear.
   const hasSettings = mode !== "Period";
@@ -613,11 +599,21 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
           {combined && <button className="clock-nav-btn" onClick={() => cycleMode(1)} onMouseDown={e => e.preventDefault()} tabIndex={-1} title="Next mode">›</button>}
         </div>
 
-        {/* Settings panel — for whichever mode is showing: the sound option
-            for Timer, the shortcut keys for Stopwatch. (Size is the A−/A+
-            buttons at bottom left.) */}
-        {settingsOpen && hasSettings && (
-          <div className="clock-settings-panel" ref={settingsPanelRef}>
+        {/* Settings — for whichever mode is showing: the sound option for
+            Timer, the shortcut keys and beep for Stopwatch. (Size is the
+            A−/A+ buttons at bottom left.) A window in the middle of the
+            screen rather than inside the pane, which may be too small to
+            hold it — portaled to <body>, since the pane's own containment
+            (.clock-body is a size container) would otherwise trap even a
+            fixed-position overlay inside it. */}
+        {settingsOpen && hasSettings && createPortal(
+          <div
+            className="modal-overlay"
+            onMouseDown={e => { overlayMouseDown.current = e.target === e.currentTarget; }}
+            onClick={e => { if (e.target === e.currentTarget && overlayMouseDown.current) setSettingsOpen(false); }}
+          >
+          <div className="modal clock-settings-modal">
+            <h2>{mode} settings</h2>
             {mode === "Stopwatch" && (
               <>
                 {[["forward", "Forward"], ["backward", "Backward"]].map(([which, label]) => (
@@ -658,7 +654,12 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
                 </div>
               </div>
             )}
+            <div className="clock-settings-actions">
+              <button className="btn btn-primary btn-sm" onClick={() => setSettingsOpen(false)}>Done</button>
+            </div>
           </div>
+          </div>,
+          document.body,
         )}
         {mode === "Period" && (() => {
           const rem = splitSecs(Math.max(0, periodRemaining ?? 0), !showSecsByMode.Period);
@@ -757,7 +758,6 @@ export default function ClockWidget({ collapsed, modes = MODES }) {
 
         {/* Settings gear — bottom right, appear on hover */}
         {hasSettings && <button
-          ref={gearBtnRef}
           className={`clock-gear-btn ${settingsOpen ? "clock-gear-btn--active" : ""}`}
           onClick={() => setSettingsOpen(o => !o)}
           onMouseDown={e => e.preventDefault()}

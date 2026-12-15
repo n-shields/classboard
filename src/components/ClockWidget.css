@@ -106,25 +106,23 @@
   border: 1px solid var(--border);
 }
 
-/* Settings panel */
-.clock-settings-panel {
-  position: absolute;
-  bottom: 44px;
-  right: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  z-index: 3;
+/* Settings window — centered on screen (see ClockWidget) */
+.clock-settings-modal {
+  min-width: 300px;
+  max-width: 380px;
 }
 
 .clock-settings-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-top: 10px;
+}
+
+.clock-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .clock-settings-label {
@@ -133,7 +131,7 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-dim);
-  width: 80px;
+  width: 100px;
   flex-shrink: 0;
 }
 

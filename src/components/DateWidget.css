@@ -163,24 +163,22 @@
 }
 
 /* Settings panel â€” absolute overlay above gear */
-.date-settings-panel {
-  position: absolute;
-  bottom: 44px;
-  right: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  z-index: 3;
+.date-settings-modal {
+  min-width: 260px;
+  max-width: 340px;
 }
 
 .date-settings-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-top: 10px;
+}
+
+.date-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 .date-settings-label {

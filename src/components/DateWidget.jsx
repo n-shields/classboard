@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import FontSizeAdjuster from "./FontSizeAdjuster";
 import { usePeriodFontScale } from "../data/fontScale";
 import "./DateWidget.css";
@@ -44,8 +45,7 @@ export default function DateWidget() {
   const [now,          setNow]          = useState(new Date());
   const [format,       setFormat]       = useState(loadFormat);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const gearBtnRef     = useRef(null);
-  const settingsPanelRef = useRef(null);
+  const overlayMouseDown = useRef(false);
 
   const init = loadWidgetSettings();
   const [showTime,  setShowTime]  = useState(init.showTime);
@@ -69,17 +69,6 @@ export default function DateWidget() {
   useEffect(() => {
     saveWidgetSettings({ showTime, showDate, use24h, showSecs, fontSizes: savedFontSizes });
   }, [showTime, showDate, use24h, showSecs]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Close settings on click outside
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const handler = (e) => {
-      if (settingsPanelRef.current?.contains(e.target) || gearBtnRef.current?.contains(e.target)) return;
-      setSettingsOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [settingsOpen]);
 
   const cycleFormat = () => {
     setFormat(f => {
@@ -129,9 +118,17 @@ export default function DateWidget() {
 
       </div>
 
-      {/* Settings panel */}
-      {settingsOpen && (
-        <div className="date-settings-panel" ref={settingsPanelRef}>
+      {/* Settings — a window in the middle of the screen rather than inside
+          the pane, which may be too small to hold it. Portaled to <body> so
+          no containing pane can trap the fixed-position overlay. */}
+      {settingsOpen && createPortal(
+        <div
+          className="modal-overlay"
+          onMouseDown={e => { overlayMouseDown.current = e.target === e.currentTarget; }}
+          onClick={e => { if (e.target === e.currentTarget && overlayMouseDown.current) setSettingsOpen(false); }}
+        >
+        <div className="modal date-settings-modal">
+          <h2>Clock settings</h2>
           {[
             { label: "Time", key: "time" },
             { label: "Day",  key: "day"  },
@@ -145,12 +142,16 @@ export default function DateWidget() {
               />
             </div>
           ))}
+          <div className="date-settings-actions">
+            <button className="btn btn-primary btn-sm" onClick={() => setSettingsOpen(false)}>Done</button>
+          </div>
         </div>
+        </div>,
+        document.body,
       )}
 
       {/* Gear button */}
       <button
-        ref={gearBtnRef}
         className={`date-gear-btn ${settingsOpen ? "date-gear-btn--active" : ""}`}
         onClick={() => setSettingsOpen(o => !o)}
         onMouseDown={e => e.preventDefault()}
